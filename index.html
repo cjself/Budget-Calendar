@@ -2,11 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Budget Master">
 <title>Budget Master</title>
 
 <!-- Chart.js for interactive analytics charts and graphs -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<!-- Firebase Compat SDKs for optional Real-Time Cross-Device Sync & Auth -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <style>
 :root {
@@ -113,14 +121,16 @@ body{
 .header-right {
  display: flex;
  align-items: center;
- gap: 12px;
+ gap: 10px;
+ flex-wrap: wrap;
 }
 
 .user{
  color: var(--text-muted);
+ font-size: 13px;
 }
 
-.account-settings-btn, .undo-btn {
+.account-settings-btn, .undo-btn, .cloud-sync-btn {
  background: transparent;
  border: 1px solid var(--border-color);
  color: var(--text-color);
@@ -135,9 +145,25 @@ body{
  transition: all 0.2s ease;
 }
 
-.account-settings-btn:hover {
+.account-settings-btn:hover, .cloud-sync-btn:hover {
  border-color: var(--primary-color);
  color: var(--primary-color);
+}
+
+.cloud-sync-btn.connected {
+ border-color: #16a34a;
+ color: #16a34a;
+ background: rgba(22, 163, 74, 0.08);
+}
+
+.cloud-sync-btn.syncing {
+ border-color: #f59e0b;
+ color: #f59e0b;
+}
+
+.cloud-sync-btn.error {
+ border-color: #dc2626;
+ color: #dc2626;
 }
 
 .undo-btn:hover:not(:disabled) {
@@ -150,6 +176,47 @@ body{
  opacity: 0.45;
  cursor: not-allowed;
  border-color: var(--border-color);
+}
+
+/* Cloud Sync Provider Tabs inside Modal */
+.sync-mode-tabs {
+ display: flex;
+ gap: 8px;
+ margin-bottom: 15px;
+ border-bottom: 1px solid var(--border-color);
+ padding-bottom: 10px;
+}
+
+.sync-mode-tab {
+ flex: 1;
+ padding: 8px 10px;
+ border-radius: 6px;
+ border: 1px solid var(--border-color);
+ background: transparent;
+ color: var(--text-muted);
+ font-size: 13px;
+ font-weight: 600;
+ cursor: pointer;
+ text-align: center;
+}
+
+.sync-mode-tab.active {
+ background: var(--primary-color);
+ color: #ffffff;
+ border-color: var(--primary-color);
+}
+
+.sync-status-banner {
+ padding: 10px 12px;
+ border-radius: 6px;
+ border: 1px solid var(--border-color);
+ background: rgba(49, 87, 224, 0.06);
+ font-size: 12px;
+ margin-bottom: 14px;
+ display: flex;
+ justify-content: space-between;
+ align-items: center;
+ gap: 8px;
 }
 
 /* Top Action Bar */
@@ -318,7 +385,7 @@ body{
  left:0;
  width:100%;
  height:100%;
- background:rgba(0,0,0,0.5);
+ background:rgba(0,0,0,0.55);
  justify-content:center;
  align-items:center;
  z-index:1000;
@@ -329,8 +396,8 @@ body{
  color: var(--text-color);
  padding:25px;
  border-radius:8px;
- width:480px;
- max-width:92%;
+ width:500px;
+ max-width:94%;
  position:relative;
  border:1px solid var(--border-color);
  max-height: 90vh;
@@ -1060,7 +1127,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
  display: inline-flex;
  }
  
- body.mobile-compact-view .calendar td {
+body.mobile-compact-view .calendar td {
  height: 50px;
  }
  body.mobile-compact-view .calendar-tx,
@@ -1088,8 +1155,9 @@ body.cell-height-spacious .calendar td { height: 180px; }
  <div class="logo">Budget Master</div>
  <div class="header-right">
  <div class="user">Logged in as: <strong id="headerUsername">Admin User</strong></div>
- <button type="button" class="undo-btn" id="undoButton" onclick="triggerUndo()" disabled title="Undo last change">&#8630; Undo</button>
- <button type="button" class="account-settings-btn" onclick="openAccountModal()">&#9881; Settings</button>
+ <button type="button" class="cloud-sync-btn" id="cloudSyncHeaderBtn" onclick="openCloudSyncModal()" title="Configure or sync across devices">☁️ Local Only</button>
+ <button type="button" class="undo-btn" id="undoButton" onclick="triggerUndo()" disabled title="Undo last change">↶ Undo</button>
+ <button type="button" class="account-settings-btn" onclick="openAccountModal()">⚙ Settings</button>
  </div>
 </div>
 
@@ -1106,12 +1174,12 @@ body.cell-height-spacious .calendar td { height: 180px; }
  <div class="search-filter-header">
  <h4>🔍 Find & Filter Transactions</h4>
  <div style="display:flex; gap:8px;">
- <button type="button" class="btn-secondary" style="padding:4px 10px; font-size:12px;" onclick="openSearchResultsModal()" id="viewSearchResultsBtn" style="display:none;">📋 View Results List</button>
+ <button type="button" class="btn-secondary" style="padding:4px 10px; font-size:12px; display:none;" onclick="openSearchResultsModal()" id="viewSearchResultsBtn">📋 View Results List</button>
  <button type="button" class="btn-secondary" style="padding:4px 10px; font-size:12px;" onclick="clearSearchFilters()">✕ Clear Filters</button>
  </div>
  </div>
  
- <div class="search-inputs-grid">
+<div class="search-inputs-grid">
  <div>
  <input type="text" id="searchKeyword" class="search-input-field" placeholder="Search keywords in description..." oninput="onSearchFilterChanged()">
  </div>
@@ -1142,10 +1210,90 @@ body.cell-height-spacious .calendar td { height: 180px; }
  </div>
 </div>
 
+<!-- Cloud Sync & Cross-Device Account Modal -->
+<div class="modal-overlay" id="cloudSyncModal">
+ <div class="modal">
+ <span class="close-modal" onclick="closeCloudSyncModal()">×</span>
+ <h3>☁️ Cross-Device Cloud Sync</h3>
+
+ <div class="sync-status-banner">
+ <div>
+ <strong>Status:</strong> <span id="syncModalStatusText">Local browser storage only</span>
+ <div style="font-size:11px; color:var(--text-muted); margin-top:2px;" id="syncLastTimeText">Never synced to cloud</div>
+ </div>
+ <button type="button" class="btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="manualCloudSyncNow()" id="manualSyncNowBtn" disabled>↻ Sync Now</button>
+ </div>
+
+ <div class="sync-mode-tabs">
+ <button type="button" class="sync-mode-tab active" id="syncTabFirebase" onclick="switchSyncProviderTab('firebase')">🔥 Firebase Account Sync</button>
+ <button type="button" class="sync-mode-tab" id="syncTabGist" onclick="switchSyncProviderTab('gist')">🐙 GitHub Gist Sync</button>
+ </div>
+
+ <!-- Firebase Provider Panel -->
+ <div id="syncProviderFirebase">
+ <p style="font-size:12px; color:var(--text-muted); margin-bottom:12px;">
+ Sign in with your email & password on any device to automatically sync all calendars, transactions, and settings in real time via Firebase Firestore.
+ </p>
+
+ <div id="firebaseLoggedInBox" style="display:none; background:rgba(22,163,74,0.08); border:1px solid #16a34a; border-radius:6px; padding:12px; margin-bottom:12px;">
+ <div style="font-size:13px; margin-bottom:8px;">Signed in as: <strong id="firebaseUserEmailDisplay"></strong></div>
+ <div style="display:flex; gap:8px;">
+ <button type="button" class="btn" style="padding:8px;" onclick="pushStateToCloud(true)">⬆ Push Local to Cloud</button>
+ <button type="button" class="btn-secondary" style="padding:8px;" onclick="pullStateFromCloud(true)">⬇ Pull Cloud to Device</button>
+ </div>
+ <button type="button" class="btn btn-danger" style="padding:8px; margin-top:8px;" onclick="firebaseSignOutUser()">Sign Out</button>
+ </div>
+
+ <div id="firebaseAuthFormBox">
+ <div class="form-group">
+ <label>Email Address</label>
+ <input type="email" id="fbAuthEmail" placeholder="you@example.com">
+ </div>
+ <div class="form-group">
+ <label>Password</label>
+ <input type="password" id="fbAuthPassword" placeholder="Minimum 6 characters">
+ </div>
+ <div style="display:flex; gap:8px; margin-bottom:14px;">
+ <button type="button" class="btn" onclick="firebaseSignInUser()">Sign In</button>
+ <button type="button" class="btn-secondary" style="width:100%;" onclick="firebaseRegisterUser()">Create Account</button>
+ </div>
+ </div>
+
+ <details style="border:1px solid var(--border-color); border-radius:6px; padding:10px; font-size:12px;">
+ <summary style="cursor:pointer; font-weight:600; color:var(--primary-color);">⚙️ Firebase Project Configuration (One-time per device)</summary>
+ <p style="color:var(--text-muted); margin:8px 0;">
+ Paste your Firebase Web App config JSON (from Firebase Console → Project Settings) below:
+ </p>
+ <textarea id="firebaseConfigInput" style="font-family:monospace; font-size:11px; min-height:110px;" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","storageBucket":"...","messagingSenderId":"...","appId":"..."}'></textarea>
+ <button type="button" class="btn-secondary" style="width:100%; margin-top:8px;" onclick="saveFirebaseConfig()">Save Firebase Config</button>
+ </details>
+ </div>
+
+ <!-- GitHub Gist Provider Panel -->
+ <div id="syncProviderGist" style="display:none;">
+ <p style="font-size:12px; color:var(--text-muted); margin-bottom:12px;">
+ Sync automatically using a private GitHub Gist. Create a Personal Access Token on GitHub with the <strong>gist</strong> scope and paste it on each device.
+ </p>
+ <div class="form-group">
+ <label>GitHub Personal Access Token (<code>gist</code> scope)</label>
+ <input type="password" id="githubGistTokenInput" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx">
+ </div>
+ <div class="form-group">
+ <label>Gist ID <span style="font-size:11px;">(Auto-created if left blank)</span></label>
+ <input type="text" id="githubGistIdInput" placeholder="Auto-detected or paste existing Gist ID">
+ </div>
+ <div style="display:flex; gap:8px;">
+ <button type="button" class="btn" onclick="connectGitHubGistSync()">Connect & Sync</button>
+ <button type="button" class="btn-secondary" onclick="disconnectGitHubGistSync()">Disconnect</button>
+ </div>
+ </div>
+ </div>
+</div>
+
 <!-- Transaction Modal -->
 <div class="modal-overlay" id="transactionModal">
  <div class="modal">
- <span class="close-modal" onclick="closeTransactionModal()">&times;</span>
+ <span class="close-modal" onclick="closeTransactionModal()">×</span>
  <h3 id="modalTitle">Transaction Entry</h3>
 
  <input type="hidden" id="editIndex" value="-1">
@@ -1239,7 +1387,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
 <!-- Category Manager Modal -->
 <div class="modal-overlay" id="categoryManagerModal">
  <div class="modal">
- <span class="close-modal" onclick="closeCategoryManagerModal()">&times;</span>
+ <span class="close-modal" onclick="closeCategoryManagerModal()">×</span>
  <h3>Manage Categories</h3>
  <div class="form-group">
  <label>Add New Category</label>
@@ -1259,7 +1407,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
 <!-- Search Results Table Modal -->
 <div class="modal-overlay" id="searchResultsModal">
  <div class="modal large-modal">
- <span class="close-modal" onclick="closeSearchResultsModal()">&times;</span>
+ <span class="close-modal" onclick="closeSearchResultsModal()">×</span>
  <h3 id="searchResultsModalTitle">Matching Transactions</h3>
  <div style="max-height:450px; overflow-y:auto; margin-top:10px;">
  <table class="admin-table">
@@ -1283,7 +1431,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
 <!-- Edit Calendar Modal -->
 <div class="modal-overlay" id="calendarModal">
  <div class="modal">
- <span class="close-modal" onclick="closeCalendarModal()">&times;</span>
+ <span class="close-modal" onclick="closeCalendarModal()">×</span>
  <h3 id="calModalTitle">Manage Calendar</h3>
  <input type="hidden" id="editCalId" value="">
  <div class="form-group">
@@ -1298,7 +1446,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
 <!-- Account Settings Modal -->
 <div class="modal-overlay" id="accountModal">
  <div class="modal">
- <span class="close-modal" onclick="closeAccountModal()">&times;</span>
+ <span class="close-modal" onclick="closeAccountModal()">×</span>
  <h3>Account & Profile Settings</h3>
  <div class="form-group">
  <label>Display Name</label>
@@ -1319,7 +1467,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
 <!-- Report & Feedback Modal -->
 <div class="modal-overlay" id="feedbackModal">
  <div class="modal">
- <span class="close-modal" onclick="closeFeedbackModal()">&times;</span>
+ <span class="close-modal" onclick="closeFeedbackModal()">×</span>
  <h3 id="feedbackModalTitle">Send Feedback or Report Issue</h3>
  <div class="form-group">
  <label>Category</label>
@@ -1365,9 +1513,9 @@ body.cell-height-spacious .calendar td { height: 180px; }
  <div class="panel" id="calendarPanel">
  <div class="controls">
  <div class="nav-btn-group">
- <button type="button" class="nav-btn" onclick="navigateMonth(-1)">&lang; Prev</button>
+ <button type="button" class="nav-btn" onclick="navigateMonth(-1)">⟨ Prev</button>
  <button type="button" class="nav-btn" onclick="navigateToCurrentMonth()">Today</button>
- <button type="button" class="nav-btn" onclick="navigateMonth(1)">Next &rang;</button>
+ <button type="button" class="nav-btn" onclick="navigateMonth(1)">Next ⟩</button>
  </div>
  <select id="monthSelect"></select>
  <select id="yearSelect"></select>
@@ -1386,7 +1534,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
  <h3>Expense Breakdown</h3>
  <div id="breakdown" class="resizable-box placeholder">No expenses yet</div>
  
- <h3 id="txLogHeading">Transactions Log</h3>
+<h3 id="txLogHeading">Transactions Log</h3>
  <div id="log" class="resizable-box">
  <div class="placeholder">No transactions logged</div>
  </div>
@@ -1400,13 +1548,14 @@ body.cell-height-spacious .calendar td { height: 180px; }
 
  <!-- Data Backup & Restore Card -->
  <div class="dashboard-backup-card">
- <h4>Data Backup & Restore</h4>
- <p>Export all budgets, transactions, custom categories, and personal preferences to a JSON backup file, or restore data from an existing backup.</p>
+ <h4>Data Backup, Cloud Sync & Restore</h4>
+ <p>Changes automatically sync when connected to Cloud Sync, or you can export/import a manual JSON backup file anytime.</p>
  <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+ <button type="button" class="btn-secondary" onclick="openCloudSyncModal()">☁️ Cross-Device Sync</button>
  <button type="button" class="btn-secondary" onclick="exportBackupData()">📥 Export Backup</button>
  <button type="button" class="btn-secondary" onclick="triggerImportBackup()">📤 Import Backup</button>
  
- <!-- Uploaded File Name & Status Display Spot -->
+<!-- Uploaded File Name & Status Display Spot -->
  <div style="display:inline-flex; align-items:center; gap:8px;">
  <span style="font-size:12px; font-weight:600; color:var(--text-muted);">Current File:</span>
  <div class="uploaded-file-badge" id="uploadedFileNameBadge" title="No file uploaded yet">📁 (No file uploaded)</div>
@@ -1428,9 +1577,9 @@ body.cell-height-spacious .calendar td { height: 180px; }
  </div>
  <div class="controls" style="margin-bottom:0;">
  <div class="nav-btn-group">
- <button type="button" class="nav-btn" onclick="navigateAnalyticsMonth(-1)">&lang; Prev</button>
+ <button type="button" class="nav-btn" onclick="navigateAnalyticsMonth(-1)">⟨ Prev</button>
  <button type="button" class="nav-btn" onclick="navigateAnalyticsToCurrentMonth()">Today</button>
- <button type="button" class="nav-btn" onclick="navigateAnalyticsMonth(1)">Next &rang;</button>
+ <button type="button" class="nav-btn" onclick="navigateAnalyticsMonth(1)">Next ⟩</button>
  </div>
  <select id="analyticsMonthSelect"></select>
  <select id="analyticsYearSelect"></select>
@@ -1464,7 +1613,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
  <!-- Interactive Chart Visualizations Grid -->
  <div class="analytics-charts-grid">
  
- <!-- 1. Expense Breakdown Donut Chart -->
+<!-- 1. Expense Breakdown Donut Chart -->
  <div class="chart-box">
  <h4>
  <span>Expense Distribution by Category</span>
@@ -1519,7 +1668,7 @@ body.cell-height-spacious .calendar td { height: 180px; }
  <h3>Application Settings & Themes Customization</h3>
  <p style="font-size:13px; color:var(--text-muted); margin-bottom:15px;">Tailor the app's visual style, category colors, currency indicators, and layout density.</p>
  
- <div class="form-group">
+<div class="form-group">
  <label><strong>Theme & Color Accent</strong></label>
  <select id="themeSelect" onchange="applyPreferencesFromUI()">
  <option value="light">Default Light Theme</option>
@@ -1625,15 +1774,17 @@ body.cell-height-spacious .calendar td { height: 180px; }
 </div>
 
 <footer class="app-footer">
- <span>Budget Master v2.7</span> &bull; 
- <span onclick="openFeedbackModal('Bug')">Report an Issue</span> &bull; 
- <span onclick="openFeedbackModal('Feedback')">Send Feedback</span>
+ <span>Budget Master v2.8 (Cloud Sync)</span> • 
+<span onclick="openCloudSyncModal()">Cloud Sync</span> • 
+<span onclick="openFeedbackModal('Bug')">Report an Issue</span> • 
+<span onclick="openFeedbackModal('Feedback')">Send Feedback</span>
 </footer>
 
 </div>
 
 <script>
 const STORAGE_KEY = "budgetMaster_app_state_v2";
+const CLOUD_CONFIG_KEY = "budgetMaster_cloud_config_v1";
 
 let calendars = [
  { id: 'cal_1', name: 'Personal Budget', transactions: [] },
@@ -1646,6 +1797,7 @@ let accountDisplayName = "Admin User";
 let feedbackList = []; 
 let isCompactView = false;
 let lastUploadedFileName = "";
+let lastModifiedTimestamp = 0;
 
 let currentTheme = "dark";
 let currentFont = "font-segoe";
@@ -1709,11 +1861,561 @@ let searchCriteria = {
  type: ""
 };
 
-// Chart.js instance tracking to prevent canvas reuse errors
+// Chart.js instance tracking
 let donutChartInstance = null;
 let cashflowBarChartInstance = null;
 let trendLineChartInstance = null;
 let categoryRankingChartInstance = null;
+
+// Cloud Sync State
+let cloudConfig = {
+ provider: "firebase", // "firebase" | "gist"
+ firebaseConfig: null,
+ gistToken: "",
+ gistId: "",
+ lastSyncedAt: null
+};
+let firebaseAppInstance = null;
+let firebaseAuthInstance = null;
+let firebaseDbInstance = null;
+let firebaseCurrentUser = null;
+let firebaseUnsubscribeSnapshot = null;
+let isApplyingRemoteCloudUpdate = false;
+let autoSyncDebounceTimer = null;
+
+/* ========================================================
+ CROSS-DEVICE CLOUD SYNC ENGINE (FIREBASE + GITHUB GIST)
+ ======================================================== */
+
+function loadCloudConfig() {
+ try {
+ const raw = localStorage.getItem(CLOUD_CONFIG_KEY);
+ if (raw) {
+ const parsed = JSON.parse(raw);
+ cloudConfig = { ...cloudConfig, ...parsed };
+ }
+ } catch (e) {
+ console.warn("Could not load cloud config:", e);
+ }
+}
+
+function saveCloudConfig() {
+ try {
+ localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(cloudConfig));
+ } catch (e) {
+ console.warn("Could not save cloud config:", e);
+ }
+}
+
+function openCloudSyncModal() {
+ switchSyncProviderTab(cloudConfig.provider || "firebase");
+ if (cloudConfig.firebaseConfig) {
+ document.getElementById("firebaseConfigInput").value = JSON.stringify(cloudConfig.firebaseConfig, null, 2);
+ }
+ document.getElementById("githubGistTokenInput").value = cloudConfig.gistToken || "";
+ document.getElementById("githubGistIdInput").value = cloudConfig.gistId || "";
+ updateCloudSyncUIState();
+ document.getElementById("cloudSyncModal").style.display = "flex";
+}
+
+function closeCloudSyncModal() {
+ document.getElementById("cloudSyncModal").style.display = "none";
+}
+
+function switchSyncProviderTab(provider) {
+ document.getElementById("syncTabFirebase").classList.toggle("active", provider === "firebase");
+ document.getElementById("syncTabGist").classList.toggle("active", provider === "gist");
+ document.getElementById("syncProviderFirebase").style.display = provider === "firebase" ? "block" : "none";
+ document.getElementById("syncProviderGist").style.display = provider === "gist" ? "block" : "none";
+}
+
+function updateCloudSyncUIState(statusOverride = "", stateClass = "") {
+ const headerBtn = document.getElementById("cloudSyncHeaderBtn");
+ const modalStatus = document.getElementById("syncModalStatusText");
+ const lastTimeEl = document.getElementById("syncLastTimeText");
+ const manualBtn = document.getElementById("manualSyncNowBtn");
+
+ headerBtn.classList.remove("connected", "syncing", "error");
+
+ if (stateClass) {
+ headerBtn.classList.add(stateClass);
+ }
+
+ if (statusOverride) {
+ headerBtn.textContent = statusOverride;
+ modalStatus.textContent = statusOverride;
+ return;
+ }
+
+ const isFirebaseReady = Boolean(firebaseCurrentUser && firebaseDbInstance);
+ const isGistReady = Boolean(cloudConfig.provider === "gist" && cloudConfig.gistToken);
+
+ if (isFirebaseReady) {
+ headerBtn.classList.add("connected");
+ headerBtn.textContent = "☁️ Synced (Firebase)";
+ modalStatus.textContent = `Connected via Firebase (${firebaseCurrentUser.email})`;
+ manualBtn.disabled = false;
+ document.getElementById("firebaseLoggedInBox").style.display = "block";
+ document.getElementById("firebaseAuthFormBox").style.display = "none";
+ document.getElementById("firebaseUserEmailDisplay").textContent = firebaseCurrentUser.email;
+ } else if (isGistReady) {
+ headerBtn.classList.add("connected");
+ headerBtn.textContent = "☁️ Synced (GitHub)";
+ modalStatus.textContent = `Connected via GitHub Gist (${cloudConfig.gistId ? cloudConfig.gistId.slice(0, 8) + "..." : "Ready"})`;
+ manualBtn.disabled = false;
+ document.getElementById("firebaseLoggedInBox").style.display = "none";
+ document.getElementById("firebaseAuthFormBox").style.display = "block";
+ } else {
+ headerBtn.textContent = "☁️ Local Only";
+ modalStatus.textContent = "Local browser storage only (Not synced across devices)";
+ manualBtn.disabled = true;
+ document.getElementById("firebaseLoggedInBox").style.display = "none";
+ document.getElementById("firebaseAuthFormBox").style.display = "block";
+ }
+
+ if (cloudConfig.lastSyncedAt) {
+ lastTimeEl.textContent = `Last synced: ${new Date(cloudConfig.lastSyncedAt).toLocaleString()}`;
+ } else {
+ lastTimeEl.textContent = "Never synced to cloud";
+ }
+}
+
+function buildFullSyncPayload() {
+ return {
+ app: "BudgetMaster",
+ version: "2.8",
+ updatedAt: lastModifiedTimestamp || Date.now(),
+ data: {
+ calendars,
+ activeCalendarId,
+ userDateFormat,
+ adminEmail,
+ accountDisplayName,
+ feedbackList,
+ categories,
+ currentTheme,
+ currentFont,
+ currentDensity,
+ currentCurrency,
+ defaultTabIdx,
+ isCompactView,
+ selectedMonth,
+ selectedYear,
+ analyticsMonth,
+ analyticsYear,
+ currentActiveTab,
+ breakdownBoxHeight,
+ logBoxHeight,
+ categoryColors,
+ lastUploadedFileName
+ }
+ };
+}
+
+function applyImportedStateObject(importData, sourceLabel = "Cloud") {
+ isApplyingRemoteCloudUpdate = true;
+ try {
+ if (importData.calendars && Array.isArray(importData.calendars)) calendars = importData.calendars;
+ if (importData.activeCalendarId) activeCalendarId = importData.activeCalendarId;
+ if (importData.userDateFormat) userDateFormat = importData.userDateFormat;
+ if (importData.adminEmail) adminEmail = importData.adminEmail;
+ if (importData.accountDisplayName) accountDisplayName = importData.accountDisplayName;
+ if (importData.feedbackList) feedbackList = importData.feedbackList;
+ if (importData.categories && Array.isArray(importData.categories)) {
+ categories = importData.categories;
+ if (!categories.includes("Savings")) categories.unshift("Savings");
+ }
+ if (importData.currentTheme) currentTheme = importData.currentTheme;
+ if (importData.currentFont) currentFont = importData.currentFont;
+ if (importData.currentDensity) currentDensity = importData.currentDensity;
+ if (importData.currentCurrency) currentCurrency = importData.currentCurrency;
+ if (importData.defaultTabIdx !== undefined) defaultTabIdx = importData.defaultTabIdx;
+ if (importData.isCompactView !== undefined) isCompactView = importData.isCompactView;
+ if (importData.selectedMonth !== undefined) selectedMonth = importData.selectedMonth;
+ if (importData.selectedYear !== undefined) selectedYear = importData.selectedYear;
+ if (importData.analyticsMonth !== undefined) analyticsMonth = importData.analyticsMonth;
+ if (importData.analyticsYear !== undefined) analyticsYear = importData.analyticsYear;
+ if (importData.breakdownBoxHeight) breakdownBoxHeight = importData.breakdownBoxHeight;
+ if (importData.logBoxHeight) logBoxHeight = importData.logBoxHeight;
+ if (importData.categoryColors) {
+ categoryColors = { ...defaultCategoryColors, ...importData.categoryColors };
+ }
+ if (importData.lastUploadedFileName !== undefined) {
+ lastUploadedFileName = importData.lastUploadedFileName;
+ }
+
+ // Persist locally without triggering an echo upload back to cloud
+ persistToLocalStorageOnly();
+
+ document.getElementById("themeSelect").value = currentTheme;
+ document.getElementById("fontSelect").value = currentFont;
+ document.getElementById("cellDensitySelect").value = currentDensity;
+ document.getElementById("currencySelect").value = currentCurrency;
+ document.getElementById("dateFormatSelect").value = userDateFormat;
+ document.getElementById("defaultTabSelect").value = defaultTabIdx;
+ document.getElementById("headerUsername").textContent = accountDisplayName;
+ document.getElementById("adminEmailInput").value = adminEmail;
+
+ monthSelect.value = selectedMonth;
+ yearSelect.value = selectedYear;
+ analyticsMonthSelect.value = analyticsMonth;
+ analyticsYearSelect.value = analyticsYear;
+
+ updateUploadedFileDisplay();
+ applyVisualPreferences();
+ applyStoredBoxHeights();
+ renderCalendarTabs();
+ renderCategoryColorsSettings();
+ renderAdminFeedbackTable();
+ updateSearchFilterStatusUI();
+ refreshAllViews();
+ } finally {
+ isApplyingRemoteCloudUpdate = false;
+ }
+}
+
+function scheduleAutoCloudSync() {
+ if (isApplyingRemoteCloudUpdate) return;
+ const isFirebaseReady = Boolean(firebaseCurrentUser && firebaseDbInstance);
+ const isGistReady = Boolean(cloudConfig.provider === "gist" && cloudConfig.gistToken);
+ if (!isFirebaseReady && !isGistReady) return;
+
+ if (autoSyncDebounceTimer) clearTimeout(autoSyncDebounceTimer);
+ updateCloudSyncUIState("☁️ Syncing...", "syncing");
+
+ autoSyncDebounceTimer = setTimeout(() => {
+ pushStateToCloud(false);
+ }, 1500);
+}
+
+async function manualCloudSyncNow() {
+ await pullStateFromCloud(true);
+}
+
+async function pushStateToCloud(showAlert = false) {
+ const payload = buildFullSyncPayload();
+
+ if (cloudConfig.provider === "firebase" && firebaseCurrentUser && firebaseDbInstance) {
+ try {
+ updateCloudSyncUIState("☁️ Syncing...", "syncing");
+ await firebaseDbInstance
+ .collection("budgetMasterUsers")
+ .doc(firebaseCurrentUser.uid)
+ .set(payload);
+
+ cloudConfig.lastSyncedAt = Date.now();
+ saveCloudConfig();
+ updateCloudSyncUIState();
+ if (showAlert) alert("Local budget data pushed to Firebase Cloud!");
+ } catch (err) {
+ console.error("Firebase push failed:", err);
+ updateCloudSyncUIState("☁️ Sync Error", "error");
+ if (showAlert) alert("Firebase sync failed: " + err.message);
+ }
+ } else if (cloudConfig.provider === "gist" && cloudConfig.gistToken) {
+ try {
+ updateCloudSyncUIState("☁️ Syncing...", "syncing");
+ const body = {
+ description: "Budget Master Cross-Device Sync Data",
+ public: false,
+ files: {
+ "budget-master-sync.json": {
+ content: JSON.stringify(payload, null, 2)
+ }
+ }
+ };
+
+ let url = "https://api.github.com/gists";
+ let method = "POST";
+ if (cloudConfig.gistId) {
+ url = `https://api.github.com/gists/${cloudConfig.gistId}`;
+ method = "PATCH";
+ }
+
+ const res = await fetch(url, {
+ method,
+ headers: {
+ "Authorization": `Bearer ${cloudConfig.gistToken}`,
+ "Accept": "application/vnd.github+json",
+ "Content-Type": "application/json"
+ },
+ body: JSON.stringify(body)
+ });
+
+ if (!res.ok) {
+ throw new Error(`GitHub API error (${res.status})`);
+ }
+
+ const json = await res.json();
+ if (json.id && json.id !== cloudConfig.gistId) {
+ cloudConfig.gistId = json.id;
+ document.getElementById("githubGistIdInput").value = json.id;
+ }
+ cloudConfig.lastSyncedAt = Date.now();
+ saveCloudConfig();
+ updateCloudSyncUIState();
+ if (showAlert) alert("Budget data synced to GitHub Gist!");
+ } catch (err) {
+ console.error("GitHub Gist push failed:", err);
+ updateCloudSyncUIState("☁️ Sync Error", "error");
+ if (showAlert) alert("GitHub Gist sync failed: " + err.message);
+ }
+ }
+}
+
+async function pullStateFromCloud(showAlert = false) {
+ if (cloudConfig.provider === "firebase" && firebaseCurrentUser && firebaseDbInstance) {
+ try {
+ updateCloudSyncUIState("☁️ Checking Cloud...", "syncing");
+ const docSnap = await firebaseDbInstance
+ .collection("budgetMasterUsers")
+ .doc(firebaseCurrentUser.uid)
+ .get();
+
+ if (docSnap.exists) {
+ const remote = docSnap.data();
+ if (remote && remote.data) {
+ lastModifiedTimestamp = remote.updatedAt || Date.now();
+ applyImportedStateObject(remote.data, "Firebase");
+ cloudConfig.lastSyncedAt = Date.now();
+ saveCloudConfig();
+ updateCloudSyncUIState();
+ if (showAlert) alert("Latest data pulled from Firebase Cloud!");
+ }
+ } else {
+ // First login on a brand-new account -> push current local data up
+ await pushStateToCloud(false);
+ if (showAlert) alert("Initialized cloud storage with your current budget!");
+ }
+ } catch (err) {
+ console.error("Firebase pull failed:", err);
+ updateCloudSyncUIState("☁️ Sync Error", "error");
+ if (showAlert) alert("Failed to pull from Firebase: " + err.message);
+ }
+ } else if (cloudConfig.provider === "gist" && cloudConfig.gistToken) {
+ try {
+ updateCloudSyncUIState("☁️ Checking GitHub...", "syncing");
+ let targetGistId = cloudConfig.gistId;
+
+ // Auto-discover existing Budget Master gist if gistId isn't entered yet on a new device
+ if (!targetGistId) {
+ const listRes = await fetch("https://api.github.com/gists", {
+ headers: {
+ "Authorization": `Bearer ${cloudConfig.gistToken}`,
+ "Accept": "application/vnd.github+json"
+ }
+ });
+ if (!listRes.ok) throw new Error(`GitHub auth failed (${listRes.status})`);
+ const gists = await listRes.json();
+ const existing = gists.find(g => g.files && g.files["budget-master-sync.json"]);
+ if (existing) {
+ targetGistId = existing.id;
+ cloudConfig.gistId = targetGistId;
+ document.getElementById("githubGistIdInput").value = targetGistId;
+ saveCloudConfig();
+ }
+ }
+
+ if (!targetGistId) {
+ // No gist exists yet -> create one with current local state
+ await pushStateToCloud(false);
+ if (showAlert) alert("Created new private GitHub Gist and synced your data!");
+ return;
+ }
+
+ const res = await fetch(`https://api.github.com/gists/${targetGistId}`, {
+ headers: {
+ "Authorization": `Bearer ${cloudConfig.gistToken}`,
+ "Accept": "application/vnd.github+json"
+ }
+ });
+ if (!res.ok) throw new Error(`Could not fetch Gist (${res.status})`);
+ const gistData = await res.json();
+ const fileObj = gistData.files && gistData.files["budget-master-sync.json"];
+ if (fileObj && fileObj.content) {
+ const parsed = JSON.parse(fileObj.content);
+ const remoteData = parsed.data || parsed;
+ lastModifiedTimestamp = parsed.updatedAt || Date.now();
+ applyImportedStateObject(remoteData, "GitHub Gist");
+ cloudConfig.lastSyncedAt = Date.now();
+ saveCloudConfig();
+ updateCloudSyncUIState();
+ if (showAlert) alert("Synced latest budget data from GitHub Gist!");
+ }
+ } catch (err) {
+ console.error("GitHub Gist pull failed:", err);
+ updateCloudSyncUIState("☁️ Sync Error", "error");
+ if (showAlert) alert("GitHub Gist sync error: " + err.message);
+ }
+ }
+}
+
+/* Firebase Initialization & Auth Handlers */
+function initFirebaseFromStoredConfig() {
+ if (!cloudConfig.firebaseConfig || typeof firebase === "undefined") return false;
+ try {
+ if (!firebase.apps.length) {
+ firebaseAppInstance = firebase.initializeApp(cloudConfig.firebaseConfig);
+ } else {
+ firebaseAppInstance = firebase.app();
+ }
+ firebaseAuthInstance = firebase.auth();
+ firebaseDbInstance = firebase.firestore();
+
+ firebaseAuthInstance.onAuthStateChanged((user) => {
+ firebaseCurrentUser = user;
+ if (firebaseUnsubscribeSnapshot) {
+ firebaseUnsubscribeSnapshot();
+ firebaseUnsubscribeSnapshot = null;
+ }
+
+ if (user) {
+ cloudConfig.provider = "firebase";
+ saveCloudConfig();
+ updateCloudSyncUIState();
+
+ // Attach real-time Firestore listener for instant multi-device updates
+ firebaseUnsubscribeSnapshot = firebaseDbInstance
+ .collection("budgetMasterUsers")
+ .doc(user.uid)
+ .onSnapshot((docSnap) => {
+ if (!docSnap.exists) {
+ pushStateToCloud(false);
+ return;
+ }
+ const remote = docSnap.data();
+ if (remote && remote.data && (remote.updatedAt || 0) > lastModifiedTimestamp) {
+ lastModifiedTimestamp = remote.updatedAt;
+ applyImportedStateObject(remote.data, "Firebase Realtime");
+ cloudConfig.lastSyncedAt = Date.now();
+ saveCloudConfig();
+ updateCloudSyncUIState();
+ }
+ }, (err) => {
+ console.warn("Firestore realtime listener warning:", err);
+ });
+ } else {
+ updateCloudSyncUIState();
+ }
+ });
+
+ return true;
+ } catch (err) {
+ console.error("Firebase init error:", err);
+ return false;
+ }
+}
+
+function saveFirebaseConfig() {
+ const raw = document.getElementById("firebaseConfigInput").value.trim();
+ if (!raw) {
+ alert("Please paste your Firebase configuration JSON object.");
+ return;
+ }
+ try {
+ // Allow pasting either pure JSON or JS object literal
+ let cleaned = raw.replace(/^[^{]*/, "").replace(/[^}]*$/, "");
+ cleaned = cleaned.replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":').replace(/'/g, '"');
+ const parsed = JSON.parse(cleaned);
+ if (!parsed.apiKey || !parsed.projectId) {
+ alert("Config must include at least apiKey and projectId.");
+ return;
+ }
+ cloudConfig.firebaseConfig = parsed;
+ cloudConfig.provider = "firebase";
+ saveCloudConfig();
+
+ if (firebase.apps.length) {
+ alert("Firebase config saved! Reloading page to apply new Firebase project...");
+ location.reload();
+ } else {
+ initFirebaseFromStoredConfig();
+ alert("Firebase configured! You can now Sign In or Create Account above.");
+ }
+ } catch (e) {
+ alert("Could not parse Firebase config. Please paste valid JSON from Firebase Project Settings.");
+ }
+}
+
+async function firebaseSignInUser() {
+ if (!firebaseAuthInstance) {
+ if (!initFirebaseFromStoredConfig()) {
+ alert("Please expand 'Firebase Project Configuration' below and paste your Firebase config first.");
+ return;
+ }
+ }
+ const email = document.getElementById("fbAuthEmail").value.trim();
+ const pass = document.getElementById("fbAuthPassword").value;
+ if (!email || !pass) {
+ alert("Please enter both email and password.");
+ return;
+ }
+ try {
+ await firebaseAuthInstance.signInWithEmailAndPassword(email, pass);
+ updateCloudSyncUIState();
+ } catch (err) {
+ alert("Sign in failed: " + err.message);
+ }
+}
+
+async function firebaseRegisterUser() {
+ if (!firebaseAuthInstance) {
+ if (!initFirebaseFromStoredConfig()) {
+ alert("Please expand 'Firebase Project Configuration' below and paste your Firebase config first.");
+ return;
+ }
+ }
+ const email = document.getElementById("fbAuthEmail").value.trim();
+ const pass = document.getElementById("fbAuthPassword").value;
+ if (!email || pass.length < 6) {
+ alert("Please enter a valid email and a password of at least 6 characters.");
+ return;
+ }
+ try {
+ await firebaseAuthInstance.createUserWithEmailAndPassword(email, pass);
+ await pushStateToCloud(false);
+ alert("Account created and current budget data synced to cloud!");
+ } catch (err) {
+ alert("Registration failed: " + err.message);
+ }
+}
+
+async function firebaseSignOutUser() {
+ if (firebaseAuthInstance) {
+ await firebaseAuthInstance.signOut();
+ updateCloudSyncUIState();
+ }
+}
+
+/* GitHub Gist Connect / Disconnect Handlers */
+async function connectGitHubGistSync() {
+ const token = document.getElementById("githubGistTokenInput").value.trim();
+ const gistId = document.getElementById("githubGistIdInput").value.trim();
+ if (!token) {
+ alert("Please enter your GitHub Personal Access Token.");
+ return;
+ }
+ cloudConfig.provider = "gist";
+ cloudConfig.gistToken = token;
+ cloudConfig.gistId = gistId;
+ saveCloudConfig();
+ await pullStateFromCloud(true);
+}
+
+function disconnectGitHubGistSync() {
+ cloudConfig.gistToken = "";
+ cloudConfig.gistId = "";
+ cloudConfig.lastSyncedAt = null;
+ saveCloudConfig();
+ document.getElementById("githubGistTokenInput").value = "";
+ document.getElementById("githubGistIdInput").value = "";
+ updateCloudSyncUIState();
+ alert("Disconnected from GitHub Gist sync.");
+}
+
+/* ========================================================
+ CORE APPLICATION STATE & LOCAL PERSISTENCE
+ ======================================================== */
 
 function markDirty() {
  hasUnsavedExportChanges = true;
@@ -1745,7 +2447,7 @@ function updateBackupStatusBadge() {
  const badge = document.getElementById("backupStatusBadge");
  if (!badge) return;
  if (hasUnsavedExportChanges) {
- badge.textContent = "● Unsaved changes (Not exported)";
+ badge.textContent = "● Unsaved local export";
  badge.style.color = "#f59e0b";
  } else {
  badge.textContent = "✓ Backup up to date";
@@ -1842,7 +2544,7 @@ function triggerUndo() {
  }
 }
 
-function saveState() {
+function persistToLocalStorageOnly() {
  const state = {
  calendars,
  activeCalendarId,
@@ -1865,13 +2567,20 @@ function saveState() {
  breakdownBoxHeight,
  logBoxHeight,
  categoryColors,
- lastUploadedFileName
+ lastUploadedFileName,
+ lastModifiedTimestamp
  };
  try {
  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
  } catch (e) {
  console.warn("Could not save to localStorage:", e);
  }
+}
+
+function saveState() {
+ lastModifiedTimestamp = Date.now();
+ persistToLocalStorageOnly();
+ scheduleAutoCloudSync();
 }
 
 function loadState() {
@@ -1912,9 +2621,12 @@ function loadState() {
  if (parsed.lastUploadedFileName) {
  lastUploadedFileName = parsed.lastUploadedFileName;
  }
+ if (parsed.lastModifiedTimestamp) {
+ lastModifiedTimestamp = parsed.lastModifiedTimestamp;
+ }
  } else {
  loadFirstTimeSampleData();
- saveState();
+ persistToLocalStorageOnly();
  }
  } catch (e) {
  console.error("Error loading saved state:", e);
@@ -1936,36 +2648,7 @@ const searchResultsModal = document.getElementById("searchResultsModal");
 
 /* Backup Export & Import Handlers */
 function exportBackupData() {
- const backupObject = {
- app: "BudgetMaster",
- version: "2.7",
- exportDate: new Date().toISOString(),
- data: {
- calendars,
- activeCalendarId,
- userDateFormat,
- adminEmail,
- accountDisplayName,
- feedbackList,
- categories,
- currentTheme,
- currentFont,
- currentDensity,
- currentCurrency,
- defaultTabIdx,
- isCompactView,
- selectedMonth,
- selectedYear,
- analyticsMonth,
- analyticsYear,
- currentActiveTab,
- breakdownBoxHeight,
- logBoxHeight,
- categoryColors,
- lastUploadedFileName
- }
- };
-
+ const backupObject = buildFullSyncPayload();
  const dataString = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(backupObject, null, 2));
  const dateFormatted = formatISODate(new Date());
  const filename = `budget_master_backup_${dateFormatted}.json`;
@@ -2009,62 +2692,11 @@ function handleBackupFileImport(event) {
  }
 
  pushUndoState();
-
- if (importData.calendars) calendars = importData.calendars;
- if (importData.activeCalendarId) activeCalendarId = importData.activeCalendarId;
- if (importData.userDateFormat) userDateFormat = importData.userDateFormat;
- if (importData.adminEmail) adminEmail = importData.adminEmail;
- if (importData.accountDisplayName) accountDisplayName = importData.accountDisplayName;
- if (importData.feedbackList) feedbackList = importData.feedbackList;
- if (importData.categories && Array.isArray(importData.categories)) {
- categories = importData.categories;
- if (!categories.includes("Savings")) {
- categories.unshift("Savings");
- }
- }
- if (importData.currentTheme) currentTheme = importData.currentTheme;
- if (importData.currentFont) currentFont = importData.currentFont;
- if (importData.currentDensity) currentDensity = importData.currentDensity;
- if (importData.currentCurrency) currentCurrency = importData.currentCurrency;
- if (importData.defaultTabIdx !== undefined) defaultTabIdx = importData.defaultTabIdx;
- if (importData.isCompactView !== undefined) isCompactView = importData.isCompactView;
- if (importData.selectedMonth !== undefined) selectedMonth = importData.selectedMonth;
- if (importData.selectedYear !== undefined) selectedYear = importData.selectedYear;
- if (importData.analyticsMonth !== undefined) analyticsMonth = importData.analyticsMonth;
- if (importData.analyticsYear !== undefined) analyticsYear = importData.analyticsYear;
- if (importData.currentActiveTab !== undefined) currentActiveTab = importData.currentActiveTab;
- if (importData.breakdownBoxHeight) breakdownBoxHeight = importData.breakdownBoxHeight;
- if (importData.logBoxHeight) logBoxHeight = importData.logBoxHeight;
- if (importData.categoryColors) {
- categoryColors = { ...defaultCategoryColors, ...importData.categoryColors };
- }
-
  lastUploadedFileName = fileName;
-
+ importData.lastUploadedFileName = fileName;
+ applyImportedStateObject(importData, "JSON File");
  saveState();
  markClean();
-
- document.getElementById("themeSelect").value = currentTheme;
- document.getElementById("fontSelect").value = currentFont;
- document.getElementById("cellDensitySelect").value = currentDensity;
- document.getElementById("currencySelect").value = currentCurrency;
- document.getElementById("dateFormatSelect").value = userDateFormat;
- document.getElementById("defaultTabSelect").value = defaultTabIdx;
- document.getElementById("headerUsername").textContent = accountDisplayName;
- document.getElementById("adminEmailInput").value = adminEmail;
-
- monthSelect.value = selectedMonth;
- yearSelect.value = selectedYear;
- analyticsMonthSelect.value = analyticsMonth;
- analyticsYearSelect.value = analyticsYear;
-
- updateUploadedFileDisplay();
- applyVisualPreferences();
- applyStoredBoxHeights();
- renderCalendarTabs();
- renderCategoryColorsSettings();
- renderAdminFeedbackTable();
- refreshAllViews();
  switchTab(currentActiveTab);
 
  alert(`Backup "${fileName}" successfully imported and restored!`);
@@ -2186,7 +2818,7 @@ function initResizableObservers() {
  const h = Math.round(entry.contentRect.height) + "px";
  if (h !== breakdownBoxHeight && entry.contentRect.height > 0) {
  breakdownBoxHeight = h;
- saveState();
+ persistToLocalStorageOnly();
  }
  }
  }).observe(breakdownEl);
@@ -2198,7 +2830,7 @@ function initResizableObservers() {
  const h = Math.round(entry.contentRect.height) + "px";
  if (h !== logBoxHeight && entry.contentRect.height > 0) {
  logBoxHeight = h;
- saveState();
+ persistToLocalStorageOnly();
  }
  }
  }).observe(logEl);
@@ -2249,8 +2881,8 @@ function formatDateDisplay(isoDateStr) {
 }
 
 /* ========================================================
-   SEARCH BAR & MULTI-CRITERIA FILTERING ENGINE
-   ======================================================== */
+ SEARCH BAR & MULTI-CRITERIA FILTERING ENGINE
+ ======================================================== */
 
 function isSearchFilterActive() {
  return Boolean(
@@ -2266,7 +2898,6 @@ function isSearchFilterActive() {
 function matchesSearchFilter(t) {
  if (!isSearchFilterActive()) return true;
 
- // 1. Keyword check (matches description or category)
  if (searchCriteria.keyword && searchCriteria.keyword.trim() !== "") {
  const q = searchCriteria.keyword.toLowerCase().trim();
  const desc = (t.description || "").toLowerCase();
@@ -2276,7 +2907,6 @@ function matchesSearchFilter(t) {
  }
  }
 
- // 2. Amount Range check
  const amt = Number(t.amount);
  if (searchCriteria.amountMin !== null && !isNaN(searchCriteria.amountMin)) {
  if (amt < searchCriteria.amountMin) return false;
@@ -2285,7 +2915,6 @@ function matchesSearchFilter(t) {
  if (amt > searchCriteria.amountMax) return false;
  }
 
- // 3. Date Range check
  if (searchCriteria.dateStart && t.date < searchCriteria.dateStart) {
  return false;
  }
@@ -2293,7 +2922,6 @@ function matchesSearchFilter(t) {
  return false;
  }
 
- // 4. Transaction Type check
  if (searchCriteria.type && t.type !== searchCriteria.type) {
  return false;
  }
@@ -2488,12 +3116,12 @@ function loadFirstTimeSampleData() {
  const sampleSeriesId = 'series_' + Date.now();
  cal.transactions = [
  { 
- date: `${y}-${m}-01`, 
- description: 'Monthly Rent / Mortgage', 
- amount: 1200, 
- category: 'Housing', 
- type: 'Expense', 
- seriesId: sampleSeriesId,
+date: `${y}-${m}-01`, 
+description: 'Monthly Rent / Mortgage', 
+amount: 1200, 
+category: 'Housing', 
+type: 'Expense', 
+seriesId: sampleSeriesId,
  recurrence: 'monthly',
  recurrenceEndType: 'forever',
  seriesStartDate: `${y}-${m}-01`
@@ -2678,7 +3306,7 @@ function renderCalendarTabs() {
 
  const pencil = document.createElement("span");
  pencil.className = "edit-cal-icon";
- pencil.innerHTML = "&#9998;";
+ pencil.innerHTML = "✎";
  pencil.title = "Edit Calendar";
  pencil.onclick = (e) => {
  e.stopPropagation();
@@ -2786,7 +3414,7 @@ function deleteFeedbackItem(index) {
 }
 
 function escapeHtml(str) {
- return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+ return str.replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">").replace(/"/g, """).replace(/'/g, "'");
 }
 
 function saveCalendarName() {
@@ -2849,7 +3477,7 @@ function switchTab(index) {
  if(i === index) v.classList.add('active-view');
  else v.classList.remove('active-view');
  });
- saveState();
+ persistToLocalStorageOnly();
 
  if (index === 1) {
  renderAnalyticsTab();
@@ -3018,7 +3646,7 @@ function openTransactionModal(editIdx = -1, prefilledDate = ""){
  transactionModal.style.display = "flex";
  const cal = getActiveCalendar();
  
- if(editIdx > -1) {
+if(editIdx > -1) {
  document.getElementById("modalTitle").textContent = "Edit Transaction";
  document.getElementById("editIndex").value = editIdx;
  document.getElementById("saveButton").textContent = "Update Transaction";
@@ -3038,17 +3666,17 @@ function openTransactionModal(editIdx = -1, prefilledDate = ""){
 
  const isSeries = t.seriesId && cal.transactions.filter(item => item.seriesId === t.seriesId).length > 1;
  
- if(isSeries) {
+if(isSeries) {
  document.getElementById("seriesEditScopeGroup").style.display = "block";
  document.getElementById("seriesEditScope").value = "all";
  document.getElementById("recurrenceGroup").style.display = "block";
  
- document.getElementById("recurrence").value = t.recurrence || "monthly";
+document.getElementById("recurrence").value = t.recurrence || "monthly";
  document.getElementById("recurrenceEndType").value = t.recurrenceEndType || "forever";
  document.getElementById("recurrenceWeeksInput").value = t.recurrenceWeeks || 4;
  document.getElementById("recurrenceEndDateInput").value = t.recurrenceEndDate || "";
  
- toggleRecurrenceEndFields();
+toggleRecurrenceEndFields();
  } else {
  document.getElementById("seriesEditScopeGroup").style.display = "none";
  document.getElementById("recurrenceGroup").style.display = "none";
@@ -3130,7 +3758,7 @@ function navigateMonth(direction) {
  yearSelect.value = y;
  selectedMonth = m;
  selectedYear = y;
- saveState();
+ persistToLocalStorageOnly();
  refreshAllViews();
 }
 
@@ -3143,7 +3771,7 @@ function navigateToCurrentMonth() {
  yearSelect.value = y;
  selectedMonth = m;
  selectedYear = y;
- saveState();
+ persistToLocalStorageOnly();
  refreshAllViews();
 }
 
@@ -3167,7 +3795,7 @@ function navigateAnalyticsMonth(direction) {
  analyticsYearSelect.value = y;
  analyticsMonth = m;
  analyticsYear = y;
- saveState();
+ persistToLocalStorageOnly();
  renderAnalyticsTab();
 }
 
@@ -3180,10 +3808,11 @@ function navigateAnalyticsToCurrentMonth() {
  analyticsYearSelect.value = y;
  analyticsMonth = m;
  analyticsYear = y;
- saveState();
+ persistToLocalStorageOnly();
  renderAnalyticsTab();
 }
 
+loadCloudConfig();
 loadState();
 
 monthSelect.value = selectedMonth;
@@ -3256,7 +3885,7 @@ function renderCalendar(){
  const txDiv = document.createElement("div");
  txDiv.className = `calendar-tx custom-color ${t.type.toLowerCase()}`;
  
- if (searchActive) {
+if (searchActive) {
  if (isMatched) {
  txDiv.classList.add("search-match-tx");
  } else {
@@ -3948,25 +4577,25 @@ function refreshAllViews() {
 
 monthSelect.addEventListener("change", () => {
  selectedMonth = Number(monthSelect.value);
- saveState();
+ persistToLocalStorageOnly();
  refreshAllViews();
 });
 
 yearSelect.addEventListener("change", () => {
  selectedYear = Number(yearSelect.value);
- saveState();
+ persistToLocalStorageOnly();
  refreshAllViews();
 });
 
 analyticsMonthSelect.addEventListener("change", () => {
  analyticsMonth = Number(analyticsMonthSelect.value);
- saveState();
+ persistToLocalStorageOnly();
  renderAnalyticsTab();
 });
 
 analyticsYearSelect.addEventListener("change", () => {
  analyticsYear = Number(analyticsYearSelect.value);
- saveState();
+ persistToLocalStorageOnly();
  renderAnalyticsTab();
 });
 
@@ -3982,7 +4611,8 @@ document.addEventListener("keydown", (e) => {
 
 /* Browser / Tab Closing Confirmation Prompt */
 window.addEventListener("beforeunload", (e) => {
- if (hasUnsavedExportChanges) {
+ const isCloudConnected = Boolean((firebaseCurrentUser && firebaseDbInstance) || (cloudConfig.provider === "gist" && cloudConfig.gistToken));
+ if (hasUnsavedExportChanges && !isCloudConnected) {
  e.preventDefault();
  e.returnValue = "You have unsaved changes that have not been exported to a backup file. Are you sure you want to exit?";
  return e.returnValue;
@@ -4015,6 +4645,16 @@ renderCategoryColorsSettings();
 updateSearchFilterStatusUI();
 switchTab(currentActiveTab !== undefined ? currentActiveTab : defaultTabIdx);
 refreshAllViews();
+
+// Initialize Cloud Sync on startup
+if (cloudConfig.provider === "firebase" && cloudConfig.firebaseConfig) {
+ initFirebaseFromStoredConfig();
+} else if (cloudConfig.provider === "gist" && cloudConfig.gistToken) {
+ updateCloudSyncUIState();
+ pullStateFromCloud(false);
+} else {
+ updateCloudSyncUIState();
+}
 </script>
 
 </body>
