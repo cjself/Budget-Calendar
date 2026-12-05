@@ -1868,7 +1868,18 @@ body.cell-height-spacious .calendar td { height: 180px; }
 
 <script>
 const STORAGE_KEY = "budgetMaster_app_state_v2";
+const CLOUD_CONFIG_KEY = "budgetMaster_cloud_config_v1";
+const CLOUD_GIST_FILENAME = "budget_master_cloud_sync.json";
 
+let cloudConfig = {
+ token: "",
+ gistId: "",
+ autoSync: true,
+ lastSyncedAt: ""
+};
+let cloudPushTimer = null;
+let isCloudSyncBusy = false;
+let hasPendingCloudPush = false;
 let calendars = [
  { id: 'cal_1', name: 'Personal Budget', transactions: [] },
  { id: 'cal_2', name: 'Business Budget', transactions: [] }
@@ -2165,7 +2176,7 @@ function loadState() {
  }
  } else {
  loadFirstTimeSampleData();
- saveState();
+ saveState(true);
  }
  } catch (e) {
  console.error("Error loading saved state:", e);
@@ -3089,7 +3100,7 @@ function deleteActiveCalendar() {
  }
 }
 
-function switchTab(index) {
+function switchTab(index, skipSave = false) {
  currentActiveTab = index;
  document.querySelectorAll('.tabs .tab').forEach((t, i) => {
  if(i === index) t.classList.add('active');
@@ -3100,7 +3111,9 @@ function switchTab(index) {
  if(i === index) v.classList.add('active-view');
  else v.classList.remove('active-view');
  });
+ if (!skipSave) {
  saveState();
+ }
 
  if (index === 1) {
  renderAnalyticsTab();
@@ -3790,6 +3803,8 @@ function renderAnalyticsTab() {
  const textColor = getThemeChartTextColor();
  const gridColor = getThemeChartGridColor();
 
+ if (typeof Chart === "undefined") return;
+
  // 1. Category Expense Donut Chart
  const donutCtx = document.getElementById("categoryDonutChart").getContext("2d");
  if (donutChartInstance) donutChartInstance.destroy();
@@ -4267,26 +4282,12 @@ renderCalendarTabs();
 renderAdminFeedbackTable();
 renderCategoryColorsSettings();
 updateSearchFilterStatusUI();
-switchTab(currentActiveTab !== undefined ? currentActiveTab : defaultTabIdx);
+switchTab(currentActiveTab !== undefined ? currentActiveTab : defaultTabIdx, true);
 refreshAllViews();
 
 /* ========================================================
    MULTI-DEVICE CLOUD SYNC ENGINE (GITHUB GIST API)
    ======================================================== */
-const CLOUD_CONFIG_KEY = "budgetMaster_cloud_config_v1";
-const CLOUD_GIST_FILENAME = "budget_master_cloud_sync.json";
-
-let cloudConfig = {
- token: "",
- gistId: "",
- autoSync: true,
- lastSyncedAt: ""
-};
-
-let cloudPushTimer = null;
-let isCloudSyncBusy = false;
-let hasPendingCloudPush = false;
-
 function isCloudSyncConfigured() {
  return Boolean(cloudConfig.token && cloudConfig.gistId);
 }
