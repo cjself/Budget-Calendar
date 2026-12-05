@@ -708,8 +708,39 @@ body.cell-height-spacious .calendar td { height: 180px; }
  white-space:nowrap;
  overflow:hidden;
  text-overflow:ellipsis;
- cursor: pointer;
+ cursor: grab;
+ user-select: none;
+ -webkit-user-select: none;
  transition: transform 0.15s ease, opacity 0.2s ease;
+}
+
+.calendar-tx:active{
+ cursor: grabbing;
+}
+
+.calendar-tx.tx-dragging{
+ opacity: 0.35;
+ transform: scale(0.96);
+}
+
+.calendar td.drag-over-day{
+ background: rgba(49, 87, 224, 0.14) !important;
+ outline: 2px dashed var(--primary-color);
+ outline-offset: -2px;
+}
+
+.tx-touch-ghost{
+ position: fixed;
+ z-index: 9999;
+ pointer-events: none;
+ padding: 4px 8px;
+ border-radius: 4px;
+ font-size: 12px;
+ font-weight: 600;
+ box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+ opacity: 0.95;
+ transform: translate(-50%, -130%);
+ white-space: nowrap;
 }
 
 .calendar-tx.income{
@@ -733,6 +764,23 @@ body.cell-height-spacious .calendar td { height: 180px; }
  font-size:12px;
  color:#16a34a;
  font-weight:600;
+ transition: transform 0.12s ease, color 0.12s ease;
+}
+
+.balance.negative{
+ color:#dc2626;
+}
+
+.balance.balance-preview-up{
+ color:#16a34a;
+ font-weight:700;
+ transform: scale(1.07);
+}
+
+.balance.balance-preview-down{
+ color:#dc2626;
+ font-weight:700;
+ transform: scale(1.07);
 }
 
 .empty{
@@ -3455,6 +3503,215 @@ yearSelect.value = selectedYear;
 analyticsMonthSelect.value = analyticsMonth;
 analyticsYearSelect.value = analyticsYear;
 
+let draggedTxIndex = null;
+let currentDragOverDate = null;
+let suppressNextTxClick = false;
+
+function formatBalanceText(amount, sym) {
+ const rounded = Math.abs(amount) < 0.005 ? 0 : amount;
+ return rounded < 0 ? `-${sym}${Math.abs(rounded).toFixed(2)}` : `${sym}${rounded.toFixed(2)}`;
+}
+
+function clearDragOverHighlight() {
+ calendarBody.querySelectorAll("td.drag-over-day").forEach(cell => {
+ cell.classList.remove("drag-over-day");
+ });
+}
+
+function restoreCalendarBalances() {
+ const sym = getCurrencySymbol();
+ calendarBody.querySelectorAll("td[data-date]").forEach(td => {
+ const balEl = td.querySelector(".balance");
+ if (!balEl) return;
+ const baseBal = parseFloat(balEl.getAttribute("data-base-balance"));
+ if (isNaN(baseBal)) return;
+ balEl.textContent = formatBalanceText(baseBal, sym);
+ balEl.classList.remove("balance-preview-up", "balance-preview-down", "negative");
+ if (baseBal < -0.004) {
+ balEl.classList.add("negative");
+ }
+ });
+}
+
+function previewCalendarBalances(txIndex, targetDateStr) {
+ if (txIndex === null || !targetDateStr) {
+ restoreCalendarBalances();
+ return;
+ }
+ const cal = getActiveCalendar();
+ const tx = cal.transactions[txIndex];
+ if (!tx) return;
+
+ const sym = getCurrencySymbol();
+ const origDate = tx.date;
+ const signedAmt = tx.type === "Income" ? tx.amount : -tx.amount;
+
+ calendarBody.querySelectorAll("td[data-date]").forEach(td => {
+ const cellDate = td.getAttribute("data-date");
+ const balEl = td.querySelector(".balance");
+ if (!balEl) return;
+ const baseBal = parseFloat(balEl.getAttribute("data-base-balance"));
+ if (isNaN(baseBal)) return;
+
+ const delta = (targetDateStr <= cellDate ? signedAmt : 0) - (origDate <= cellDate ? signedAmt : 0);
+ const previewBal = baseBal + delta;
+
+ balEl.textContent = formatBalanceText(previewBal, sym);
+ balEl.classList.remove("balance-preview-up", "balance-preview-down", "negative");
+ if (previewBal < -0.004) {
+ balEl.classList.add("negative");
+ }
+ if (delta > 0.004) {
+ balEl.classList.add("balance-preview-up");
+ } else if (delta < -0.004) {
+ balEl.classList.add("balance-preview-down");
+ }
+ });
+}
+
+function moveTransactionToDate(txIndex, targetDateStr) {
+ if (txIndex === null || !targetDateStr) {
+ restoreCalendarBalances();
+ return;
+ }
+ const cal = getActiveCalendar();
+ const tx = cal.transactions[txIndex];
+ if (!tx || tx.date === targetDateStr) {
+ restoreCalendarBalances();
+ return;
+ }
+
+ pushUndoState();
+ tx.date = targetDateStr;
+ if (tx.seriesId) {
+ tx.seriesId = null;
+ }
+ cal.transactions.sort((a, b) => a.date.localeCompare(b.date));
+
+ saveState();
+ markDirty();
+ updateSearchFilterStatusUI();
+ refreshAllViews();
+}
+
+function attachTouchDragHandlers(txDiv, index) {
+ let holdTimer = null;
+ let touchDragging = false;
+ let startX = 0;
+ let startY = 0;
+ let ghostEl = null;
+
+ const cleanupTouchDrag = () => {
+ if (holdTimer) {
+ clearTimeout(holdTimer);
+ holdTimer = null;
+ }
+ if (ghostEl) {
+ ghostEl.remove();
+ ghostEl = null;
+ }
+ txDiv.classList.remove("tx-dragging");
+ clearDragOverHighlight();
+ };
+
+ txDiv.addEventListener("touchstart", (e) => {
+ if (e.touches.length !== 1) return;
+ const touch = e.touches[0];
+ startX = touch.clientX;
+ startY = touch.clientY;
+ touchDragging = false;
+
+ holdTimer = setTimeout(() => {
+ touchDragging = true;
+ suppressNextTxClick = true;
+ draggedTxIndex = index;
+ currentDragOverDate = null;
+ txDiv.classList.add("tx-dragging");
+
+ ghostEl = document.createElement("div");
+ ghostEl.className = "tx-touch-ghost";
+ ghostEl.textContent = txDiv.textContent;
+ ghostEl.style.backgroundColor = txDiv.style.backgroundColor || "var(--card-bg)";
+ ghostEl.style.color = txDiv.style.color || "var(--text-color)";
+ ghostEl.style.borderLeft = txDiv.style.borderLeft || "3px solid var(--primary-color)";
+ ghostEl.style.left = startX + "px";
+ ghostEl.style.top = startY + "px";
+ document.body.appendChild(ghostEl);
+
+ if (navigator.vibrate) {
+ navigator.vibrate(20);
+ }
+ }, 200);
+ }, { passive: true });
+
+ txDiv.addEventListener("touchmove", (e) => {
+ if (e.touches.length !== 1) return;
+ const touch = e.touches[0];
+
+ if (!touchDragging) {
+ if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > 10) {
+ if (holdTimer) {
+ clearTimeout(holdTimer);
+ holdTimer = null;
+ }
+ }
+ return;
+ }
+
+ e.preventDefault();
+ if (ghostEl) {
+ ghostEl.style.left = touch.clientX + "px";
+ ghostEl.style.top = touch.clientY + "px";
+ }
+
+ const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+ const targetTd = targetEl ? targetEl.closest("td[data-date]") : null;
+
+ if (targetTd) {
+ const targetDate = targetTd.getAttribute("data-date");
+ if (currentDragOverDate !== targetDate) {
+ clearDragOverHighlight();
+ targetTd.classList.add("drag-over-day");
+ currentDragOverDate = targetDate;
+ previewCalendarBalances(draggedTxIndex, targetDate);
+ }
+ } else if (currentDragOverDate !== null) {
+ clearDragOverHighlight();
+ currentDragOverDate = null;
+ restoreCalendarBalances();
+ }
+ }, { passive: false });
+
+ txDiv.addEventListener("touchend", () => {
+ if (!touchDragging) {
+ cleanupTouchDrag();
+ return;
+ }
+ const idxToMove = draggedTxIndex;
+ const targetDate = currentDragOverDate;
+ touchDragging = false;
+ cleanupTouchDrag();
+ draggedTxIndex = null;
+ currentDragOverDate = null;
+
+ if (targetDate) {
+ moveTransactionToDate(idxToMove, targetDate);
+ } else {
+ restoreCalendarBalances();
+ }
+ setTimeout(() => { suppressNextTxClick = false; }, 120);
+ });
+
+ txDiv.addEventListener("touchcancel", () => {
+ touchDragging = false;
+ cleanupTouchDrag();
+ draggedTxIndex = null;
+ currentDragOverDate = null;
+ restoreCalendarBalances();
+ setTimeout(() => { suppressNextTxClick = false; }, 120);
+ });
+}
+
 function renderCalendar(){
  const cal = getActiveCalendar();
  const month = Number(monthSelect.value);
@@ -3483,6 +3740,39 @@ function renderCalendar(){
  const dateString = `${year}-${String(month+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
 
  td.setAttribute("data-date", dateString);
+
+ td.addEventListener("dragover", (e) => {
+ if (draggedTxIndex === null) return;
+ e.preventDefault();
+ e.dataTransfer.dropEffect = "move";
+ if (currentDragOverDate !== dateString) {
+ clearDragOverHighlight();
+ td.classList.add("drag-over-day");
+ currentDragOverDate = dateString;
+ previewCalendarBalances(draggedTxIndex, dateString);
+ }
+ });
+
+ td.addEventListener("dragleave", (e) => {
+ if (draggedTxIndex === null) return;
+ if (!td.contains(e.relatedTarget)) {
+ td.classList.remove("drag-over-day");
+ if (currentDragOverDate === dateString) {
+ currentDragOverDate = null;
+ }
+ }
+ });
+
+ td.addEventListener("drop", (e) => {
+ if (draggedTxIndex === null) return;
+ e.preventDefault();
+ e.stopPropagation();
+ const idxToMove = draggedTxIndex;
+ clearDragOverHighlight();
+ draggedTxIndex = null;
+ currentDragOverDate = null;
+ moveTransactionToDate(idxToMove, dateString);
+ });
 
  const dayTransactions = cal.transactions.map((t, idx) => ({t, idx})).filter(item => item.t.date === dateString);
  td.setAttribute("data-tx-count", dayTransactions.length > 0 ? `${dayTransactions.length} tx` : "");
@@ -3519,6 +3809,7 @@ function renderCalendar(){
 
  const txDiv = document.createElement("div");
  txDiv.className = `calendar-tx custom-color ${t.type.toLowerCase()}`;
+ txDiv.setAttribute("draggable", "true");
  
  if (searchActive) {
  if (isMatched) {
@@ -3533,10 +3824,34 @@ function renderCalendar(){
  txDiv.style.color = catColor;
  txDiv.style.borderLeft = `3px solid ${catColor}`;
 
- txDiv.setAttribute("title", `${t.description} [${t.category || 'Other'}]: ${sym}${t.amount.toFixed(2)} (${t.type})${isMatched && searchActive ? ' ★ MATCH' : ''}`);
+ txDiv.setAttribute("title", `${t.description} [${t.category || 'Other'}]: ${sym}${t.amount.toFixed(2)} (${t.type})${isMatched && searchActive ? ' ★ MATCH' : ''} — Drag to move to another day`);
+
+ txDiv.addEventListener("dragstart", (e) => {
+ e.stopPropagation();
+ draggedTxIndex = index;
+ currentDragOverDate = null;
+ e.dataTransfer.effectAllowed = "move";
+ e.dataTransfer.setData("application/x-budget-tx", String(index));
+ e.dataTransfer.setData("text/plain", "tx:" + index);
+ setTimeout(() => txDiv.classList.add("tx-dragging"), 0);
+ });
+
+ txDiv.addEventListener("dragend", () => {
+ txDiv.classList.remove("tx-dragging");
+ clearDragOverHighlight();
+ restoreCalendarBalances();
+ draggedTxIndex = null;
+ currentDragOverDate = null;
+ });
+
+ attachTouchDragHandlers(txDiv, index);
 
  txDiv.addEventListener("click", (e) => {
  e.stopPropagation();
+ if (suppressNextTxClick) {
+ suppressNextTxClick = false;
+ return;
+ }
  openTransactionModal(index);
  });
 
@@ -3557,8 +3872,9 @@ function renderCalendar(){
  });
 
  const bal=document.createElement("div");
- bal.className="balance";
- bal.textContent=sym+runningBalance.toFixed(2);
+ bal.className = runningBalance < -0.004 ? "balance negative" : "balance";
+ bal.setAttribute("data-base-balance", runningBalance.toFixed(2));
+ bal.textContent = formatBalanceText(runningBalance, sym);
  td.appendChild(bal);
 
  const now = new Date();
